@@ -1,7 +1,7 @@
 /* global D, guardar, Calc */
 // Asistente IA con la API de Anthropic. La clave se guarda cifrada en el dispositivo, nunca en OneDrive.
 const IA = (() => {
-  const MODELO = 'claude-sonnet-5-5';
+  const MODELO = 'claude-opus-5-5';
   const CLAVE = 'anthropic_key';
   const historial = []; // mensajes de la API de esta sesión
   const MAX_APUNTES = 80000;
@@ -71,7 +71,11 @@ ${apuntes || '(todavía no hay apuntes)'}`;
     try { j = JSON.parse(r.texto); } catch { throw new Error(`Respuesta no válida (HTTP ${r.status})`); }
     if (j.type === 'error' || r.status >= 400) {
       const msg = j.error?.message || `HTTP ${r.status}`;
-      throw new Error(r.status === 401 ? 'La clave de API no es válida.' : r.status === 429 ? 'Demasiadas peticiones o sin saldo: espera un poco o revisa tu cuenta de Anthropic.' : msg);
+      if (/credit balance/i.test(msg)) throw new Error('Tu cuenta de la API de Anthropic no tiene saldo. Recárgalo en console.anthropic.com → Billing (la suscripción de Claude Pro/Max no incluye saldo de API).');
+      if (r.status === 401) throw new Error('La clave de API no es válida.');
+      if (r.status === 429) throw new Error('Has llegado al límite de uso de tu cuenta de API: espera un poco o revisa los límites en console.anthropic.com.');
+      if (r.status === 529 || r.status === 503) throw new Error('Los servidores de Claude están saturados: prueba en un minuto.');
+      throw new Error(`Error de la API (${r.status}): ${msg}`);
     }
     return j;
   }

@@ -96,56 +96,145 @@ function vistaAdjuntos(obj) {
     h('button', { title: 'Abrir ' + r, onclick: () => window.api.abrir(r) }, '📎 ' + r.split(/[\\/]/).pop())));
 }
 
+// ---------- iconos (trazos simples, heredan el color del texto) ----------
+const ICONOS = {
+  inicio: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  calendario: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  modulos: '<rect x="3" y="4" width="18" height="4" rx="1"/><rect x="3" y="10" width="18" height="4" rx="1"/><rect x="3" y="16" width="18" height="4" rx="1"/>',
+  ia: '<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>',
+  ajustes: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',
+  mas: '<path d="M12 5v14M5 12h14"/>',
+  clip: '<path d="M21 11.5l-8.5 8.5a5 5 0 0 1-7-7l9-9a3.3 3.3 0 0 1 4.7 4.7l-9 9a1.7 1.7 0 0 1-2.4-2.4l8.3-8.3"/>',
+  lapiz: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M14 6l4 4"/>',
+  papelera: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+  carpeta: '<path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>',
+  izq: '<path d="M15 5l-7 7 7 7"/>', der: '<path d="M9 5l7 7-7 7"/>',
+  rayo: '<path d="M13 2L5 13h6l-1 9 8-11h-6z"/>',
+};
+function ico(n, cls = 'ico') {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', cls); s.setAttribute('aria-hidden', 'true');
+  s.innerHTML = ICONOS[n]; // contenido fijo, no viene del usuario
+  return s;
+}
+const btnIco = (n, etq, fn, extra = '') => h('button', { class: 'btn-ico ' + extra, title: etq, 'aria-label': etq, onclick: fn }, ico(n));
+
+// ---------- añadir rápido ----------
+// Una línea: título + tipo + módulo + fecha; Enter añade y deja el cursor listo para el siguiente
+function barraRapida(def = {}) {
+  const tipo = h('select', { 'aria-label': 'Tipo' }, Object.entries(TIPOS).map(([k, t]) => h('option', { value: k, selected: k === (def.tipo || estado.ultimoTipo || 'tarea') }, t)));
+  const moduloSel = def.modulo || estado.ultimoModulo || D.modulos[0].id;
+  const modulo = h('select', { 'aria-label': 'Módulo' }, D.modulos.map((m) => h('option', { value: m.id, selected: m.id === moduloSel }, `${m.codigo} · ${m.corto}`)));
+  const titulo = h('input', { placeholder: 'Añade una tarea, entrega o examen…', 'aria-label': 'Título', 'data-f': 'rapida', required: true });
+  const fecha = h('input', { type: 'date', 'aria-label': 'Fecha', value: estado.fechaRapida || def.fecha || '' });
+  const pintaModulo = () => { form.style.setProperty('--c', mod(modulo.value)?.color); };
+  modulo.addEventListener('change', pintaModulo);
+  const form = h('form', { class: 'rapida', onsubmit: async (e) => {
+    e.preventDefault();
+    if (!titulo.value.trim()) return titulo.focus();
+    D.items.push({ id: id(), hecho: false, adjuntos: [], tipo: tipo.value, modulo: modulo.value, titulo: titulo.value.trim(), fecha: fecha.value, hora: '', descripcion: '' });
+    Object.assign(estado, { ultimoModulo: modulo.value, ultimoTipo: tipo.value, fechaRapida: '' });
+    await guardar();
+    document.querySelector('[data-f="rapida"]')?.focus(); // listo para el siguiente
+  } }, ico('mas', 'ico mas'), titulo, tipo, modulo, fecha, h('button', { class: 'btn prim', type: 'submit' }, 'Añadir'));
+  pintaModulo();
+  return form;
+}
+// Pulsar un día del calendario prepara la barra con esa fecha
+function prepararDia(iso) {
+  estado.fechaRapida = iso; render();
+  setTimeout(() => document.querySelector('[data-f="rapida"]')?.focus(), 0);
+}
+
+// ---------- filas ----------
 function filaItem(it, conModulo) {
   const m = mod(it.modulo), d = it.fecha ? diasHasta(it.fecha) : null;
   const claseFecha = it.hecho || d === null ? '' : d < 0 ? 'tarde' : d <= 7 ? 'pronto' : '';
-  const cuando = d === null ? '' : d === 0 ? ' (hoy)' : d === 1 ? ' (mañana)' : d < 0 ? ` (hace ${-d} d)` : ` (en ${d} d)`;
-  return h('div', { class: 'fila' + (it.hecho ? ' hecho' : '') },
-    it.tipo !== 'examen' ? h('input', { type: 'checkbox', checked: it.hecho, 'aria-label': 'Hecho', onchange: async (e) => { it.hecho = e.target.checked; await guardar(); } }) : null,
-    conModulo ? h('span', { class: 'punto', style: { background: m?.color }, title: m?.nombre }) : null,
+  const cuando = d === null ? 'Sin fecha' : d === 0 ? 'Hoy' : d === 1 ? 'Mañana' : d < 0 ? `Hace ${-d} d` : d <= 7 ? `En ${d} d` : fmtFecha(it.fecha);
+  return h('div', { class: 'fila' + (it.hecho ? ' hecho' : ''), style: { '--c': m?.color } },
+    it.tipo !== 'examen'
+      ? h('input', { type: 'checkbox', checked: it.hecho, 'aria-label': 'Marcar como hecho', onchange: async (e) => { it.hecho = e.target.checked; await guardar(); } })
+      : h('span', { class: 'marca-examen', title: 'Examen' }, '!'),
     h('div', { class: 'crece' },
-      h('div', { class: 'titulo' }, it.titulo),
+      h('button', { class: 'titulo', onclick: () => editarItem(it), title: 'Editar' }, it.titulo),
       h('div', { class: 'meta' },
-        h('span', { class: 'fecha ' + claseFecha }, fmtFecha(it.fecha) + (it.hora ? ' · ' + it.hora : '') + cuando),
-        conModulo && m ? ' · ' + m.corto : ''),
+        h('span', { class: 'fecha ' + claseFecha }, cuando + (it.hora ? ' · ' + it.hora : '')),
+        conModulo && m ? h('span', { class: 'mod' }, m.corto) : null,
+        h('span', { class: 'etiqueta ' + it.tipo }, TIPOS[it.tipo]),
+        it.origen === 'aula' ? h('span', { class: 'etiqueta', title: 'Importado del Aula Virtual' }, 'Aula') : null),
       it.descripcion ? h('div', { class: 'desc' }, it.descripcion) : null,
       vistaAdjuntos(it)),
-    it.origen === 'aula' ? h('span', { class: 'etiqueta', title: 'Importado del Aula Virtual' }, 'Aula') : null,
-    h('span', { class: 'etiqueta ' + it.tipo }, TIPOS[it.tipo]),
-    h('button', { class: 'btn mini', onclick: () => adjuntarA(it, it.modulo, 'Entregas') }, 'Adjuntar'),
-    h('button', { class: 'btn mini', onclick: () => editarItem(it) }, 'Editar'),
-    h('button', { class: 'btn mini peligro', onclick: async () => {
-      if (!confirm(`¿Borrar "${it.titulo}"? (los archivos adjuntos se quedan en la carpeta)`)) return;
-      D.items = D.items.filter((x) => x !== it); await guardar();
-    } }, 'Borrar'));
+    h('div', { class: 'acciones-fila' },
+      btnIco('clip', 'Adjuntar archivo', () => adjuntarA(it, it.modulo, 'Entregas')),
+      btnIco('lapiz', 'Editar', () => editarItem(it)),
+      btnIco('papelera', 'Borrar', async () => {
+        if (!confirm(`¿Borrar "${it.titulo}"? (los archivos adjuntos se quedan en la carpeta)`)) return;
+        D.items = D.items.filter((x) => x !== it); await guardar();
+      }, 'peligro')));
 }
 
 const ordenar = (lista) => [...lista].sort((a, b) => (a.hecho - b.hecho) || (a.fecha || '9999').localeCompare(b.fecha || '9999'));
 const listaOVacio = (lista, conModulo, txt) => lista.length ? h('div', { class: 'lista' }, ordenar(lista).map((i) => filaItem(i, conModulo))) : h('div', { class: 'vacio' }, txt);
 
 // ---------- vistas ----------
+const isoDe = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const lunesDe = (d) => { const x = new Date(d); x.setHours(12, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
+
+function chip(it) {
+  const m = mod(it.modulo);
+  return h('button', { class: 'chip' + (it.hecho ? ' hecho' : '') + (it.tipo === 'examen' ? ' examen' : ''), style: { '--c': m?.color },
+    title: `${TIPOS[it.tipo]} · ${m?.corto}: ${it.titulo}`, onclick: (e) => { e.stopPropagation(); editarItem(it); } },
+    h('span', { class: 'chip-mod' }, m?.corto || ''), h('span', { class: 'chip-tit' }, it.titulo));
+}
+
+function tarjetasModulos() {
+  return h('div', { class: 'tarjetas' }, D.modulos.map((m) => {
+    const nota = Calc.notaModulo(m);
+    const pend = D.items.filter((i) => i.modulo === m.id && !i.hecho && i.tipo !== 'examen').length;
+    const examen = D.items.filter((i) => i.modulo === m.id && i.tipo === 'examen' && i.fecha >= hoyISO()).sort((a, b) => a.fecha.localeCompare(b.fecha))[0];
+    return h('button', { class: 'tarjeta', style: { '--c': m.color }, onclick: () => ir('modulo', m.id) },
+      h('div', { class: 'tarjeta-cab' }, h('span', { class: 'codigo' }, m.codigo), h('span', { class: 'nota' }, fmtNota(nota))),
+      h('div', { class: 'tarjeta-nombre' }, m.corto),
+      h('div', { class: 'barra', role: 'img', 'aria-label': nota === null ? 'Sin nota' : `Nota ${fmtNota(nota)} de 10` },
+        h('span', { style: { width: nota === null ? '0' : Math.min(100, nota * 10) + '%' } })),
+      h('div', { class: 'tarjeta-pie' },
+        h('span', {}, pend ? `${pend} pendiente${pend > 1 ? 's' : ''}` : 'Al día'),
+        examen ? h('span', { class: 'examen-prox' }, `Examen ${diasHasta(examen.fecha) === 0 ? 'hoy' : 'en ' + diasHasta(examen.fecha) + ' d'}`) : null));
+  }));
+}
+
 function vistaInicio() {
   const hoy = hoyISO();
-  const pend = D.items.filter((i) => !i.hecho && !(i.tipo === 'examen' && i.fecha && i.fecha < hoy));
-  const atrasados = pend.filter((i) => i.fecha && i.fecha < hoy);
-  const proximos = pend.filter((i) => i.fecha && i.fecha >= hoy && diasHasta(i.fecha) <= 14);
-  const sinFecha = pend.filter((i) => !i.fecha);
+  const lunes = lunesDe(new Date()); lunes.setDate(lunes.getDate() + 7 * (estado.semana || 0));
+  const dias = [...Array(7)].map((_, i) => { const d = new Date(lunes); d.setDate(lunes.getDate() + i); return d; });
+  const domingo = dias[6];
+  const pend = D.items.filter((i) => !i.hecho && i.fecha);
+  const urgente = pend.filter((i) => (i.tipo !== 'examen' && i.fecha < hoy) || (i.fecha >= hoy && diasHasta(i.fecha) <= 7));
+  const sinFecha = D.items.filter((i) => !i.hecho && !i.fecha);
+  const rango = `${lunes.getDate()} ${lunes.toLocaleDateString('es-ES', { month: 'short' })} – ${domingo.getDate()} ${domingo.toLocaleDateString('es-ES', { month: 'short' })}`;
   return [
     h('div', { class: 'cabecera' },
-      h('div', { class: 'crece' }, h('h1', {}, 'Inicio'),
-        h('p', { class: 'sub' }, new Date().toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))),
-      h('button', { class: 'btn prim', onclick: () => editarItem(null, { fecha: hoy }) }, '+ Nuevo')),
-    atrasados.length ? [h('h2', {}, `Atrasado (${atrasados.length})`), listaOVacio(atrasados, true)] : null,
-    h('h2', {}, 'Próximos 14 días'), listaOVacio(proximos, true, 'Nada en las próximas dos semanas.'),
+      h('div', { class: 'crece' },
+        h('h1', {}, estado.semana ? (estado.semana > 0 ? 'Próximas semanas' : 'Semanas anteriores') : 'Esta semana'),
+        h('p', { class: 'sub' }, rango)),
+      h('div', { class: 'grupo' },
+        btnIco('izq', 'Semana anterior', () => { estado.semana = (estado.semana || 0) - 1; render(); }),
+        h('button', { class: 'btn', onclick: () => { estado.semana = 0; render(); } }, 'Hoy'),
+        btnIco('der', 'Semana siguiente', () => { estado.semana = (estado.semana || 0) + 1; render(); }))),
+    barraRapida(),
+    h('div', { class: 'semana' }, dias.map((d) => {
+      const iso = isoDe(d), items = D.items.filter((i) => i.fecha === iso);
+      return h('div', { class: 'dia-sem' + (iso === hoy ? ' hoy' : '') + (iso < hoy ? ' pasado' : ''), onclick: () => prepararDia(iso), title: 'Añadir el ' + fmtFecha(iso) },
+        h('div', { class: 'dia-cab' },
+          h('span', { class: 'dia-nombre' }, d.toLocaleDateString('es-ES', { weekday: 'short' })),
+          h('span', { class: 'dia-num' }, d.getDate())),
+        items.length ? items.map(chip) : null);
+    })),
+    h('h2', {}, urgente.length ? `Lo urgente (${urgente.length})` : 'Lo urgente'),
+    listaOVacio(urgente, true, 'Nada atrasado ni para los próximos 7 días.'),
     sinFecha.length ? [h('h2', {}, 'Sin fecha'), listaOVacio(sinFecha, true)] : null,
     h('h2', {}, 'Módulos'),
-    h('div', { class: 'tarjetas' }, D.modulos.map((m) => {
-      const p = D.items.filter((i) => i.modulo === m.id && !i.hecho && i.tipo !== 'examen').length;
-      return h('div', { class: 'tarjeta', style: { '--c': m.color }, tabindex: 0, role: 'button',
-        onclick: () => ir('modulo', m.id), onkeydown: (e) => e.key === 'Enter' && ir('modulo', m.id) },
-        h('div', { class: 'meta' }, m.codigo), h('div', { class: 'titulo' }, m.corto),
-        h('div', { class: 'resumen' }, `${p} pendiente(s) · nota ${fmtNota(Calc.notaModulo(m))}`));
-    })),
+    tarjetasModulos(),
   ];
 }
 
@@ -153,27 +242,26 @@ function vistaCalendario() {
   const base = estado.mes || hoyISO().slice(0, 7);
   const [y, mo] = base.split('-').map(Number);
   const primero = new Date(y, mo - 1, 1);
-  const inicio = new Date(y, mo - 1, 1 - ((primero.getDay() + 6) % 7)); // lunes
+  const inicio = lunesDe(primero);
   const cambiar = (delta) => { const d = new Date(y, mo - 1 + delta, 1); estado.mes = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; render(); };
   const celdas = [];
   for (let i = 0; i < 42; i++) {
     const d = new Date(inicio); d.setDate(inicio.getDate() + i);
-    const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    const delDia = D.items.filter((it) => it.fecha === iso);
+    const iso = isoDe(d);
     celdas.push(h('div', { class: 'dia' + (d.getMonth() !== mo - 1 ? ' fuera' : '') + (iso === hoyISO() ? ' hoy' : ''),
-      title: 'Añadir el ' + fmtFecha(iso), onclick: () => editarItem(null, { fecha: iso }) },
+      title: 'Añadir el ' + fmtFecha(iso), onclick: () => prepararDia(iso) },
       h('span', { class: 'n' }, d.getDate()),
-      delDia.map((it) => h('button', { class: 'chip' + (it.hecho ? ' hecho' : ''), style: { background: mod(it.modulo)?.color },
-        title: `${TIPOS[it.tipo]} · ${mod(it.modulo)?.corto}: ${it.titulo}`,
-        onclick: (e) => { e.stopPropagation(); editarItem(it); } }, (it.tipo === 'examen' ? '📝 ' : '') + it.titulo))));
+      D.items.filter((it) => it.fecha === iso).map(chip)));
   }
   return [
     h('div', { class: 'cabecera' },
       h('div', { class: 'crece' }, h('h1', {}, primero.toLocaleDateString('es-ES', { month: 'long', year: 'numeric' })),
-        h('p', { class: 'sub' }, 'Pulsa un día para añadir algo.')),
-      h('button', { class: 'btn', onclick: () => cambiar(-1) }, '‹ Anterior'),
-      h('button', { class: 'btn', onclick: () => { estado.mes = null; render(); } }, 'Hoy'),
-      h('button', { class: 'btn', onclick: () => cambiar(1) }, 'Siguiente ›')),
+        h('p', { class: 'sub' }, 'Pulsa un día para añadir algo en esa fecha.')),
+      h('div', { class: 'grupo' },
+        btnIco('izq', 'Mes anterior', () => cambiar(-1)),
+        h('button', { class: 'btn', onclick: () => { estado.mes = null; render(); } }, 'Hoy'),
+        btnIco('der', 'Mes siguiente', () => cambiar(1)))),
+    barraRapida(),
     h('div', { class: 'cal' }, ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'].map((d) => h('div', { class: 'dsem' }, d)), celdas),
   ];
 }
@@ -182,27 +270,30 @@ function vistaModulo() {
   const m = mod(estado.modulo);
   const pest = [['tareas', 'Tareas y entregas'], ['examenes', 'Exámenes'], ['apuntes', 'Apuntes'], ['notas', 'Notas (RA)']];
   let cuerpo;
-  if (estado.pestana === 'tareas') cuerpo = [
-    h('button', { class: 'btn prim', onclick: () => editarItem(null, { modulo: m.id, tipo: 'entrega' }) }, '+ Tarea o entrega'), h('p'),
-    listaOVacio(D.items.filter((i) => i.modulo === m.id && i.tipo !== 'examen'), false, 'Sin tareas ni entregas.')];
-  else if (estado.pestana === 'examenes') cuerpo = [
-    h('button', { class: 'btn prim', onclick: () => editarItem(null, { modulo: m.id, tipo: 'examen' }) }, '+ Examen'), h('p'),
-    listaOVacio(D.items.filter((i) => i.modulo === m.id && i.tipo === 'examen'), false, 'Sin exámenes.')];
+  if (estado.pestana === 'tareas') cuerpo = [barraRapida({ modulo: m.id, tipo: 'entrega' }),
+    listaOVacio(D.items.filter((i) => i.modulo === m.id && i.tipo !== 'examen'), false, 'Sin tareas ni entregas. Añade la primera con la barra de arriba.')];
+  else if (estado.pestana === 'examenes') cuerpo = [barraRapida({ modulo: m.id, tipo: 'examen' }),
+    listaOVacio(D.items.filter((i) => i.modulo === m.id && i.tipo === 'examen'), false, 'Sin exámenes apuntados.')];
   else if (estado.pestana === 'apuntes') cuerpo = vistaApuntes(m);
   else cuerpo = vistaNotas(m);
+  const nota = Calc.notaModulo(m);
 
   return [
-    h('div', { class: 'cabecera' },
-      h('span', { class: 'punto', style: { background: m.color, width: '16px', height: '16px', marginTop: '6px' } }),
-      h('div', { class: 'crece' }, h('h1', {}, m.corto), h('p', { class: 'sub' }, `${m.codigo} · ${m.nombre}`)),
-      h('button', { class: 'btn', onclick: async () => {
-        const v = await formulario('Editar módulo', [
-          { k: 'corto', etq: 'Nombre corto', req: true }, { k: 'nombre', etq: 'Nombre completo', req: true },
-          { k: 'color', etq: 'Color', tipo: 'color' }], m);
-        if (v) { Object.assign(m, v); await guardar(); } // la carpeta no se renombra para no romper adjuntos
-      } }, 'Editar'),
-      h('button', { class: 'btn', onclick: () => window.api.carpeta(m.carpeta) }, '📁 Abrir carpeta')),
-    h('div', { class: 'pestanas', role: 'tablist' }, pest.map(([k, t]) =>
+    h('div', { class: 'banda-modulo', style: { '--c': m.color } },
+      h('div', { class: 'crece' },
+        h('div', { class: 'codigo' }, m.codigo),
+        h('h1', {}, m.corto),
+        h('p', { class: 'sub' }, m.nombre)),
+      h('div', { class: 'nota-banda' }, h('span', { class: 'nota-num' }, fmtNota(nota)), h('span', { class: 'meta' }, 'media')),
+      h('div', { class: 'grupo' },
+        btnIco('lapiz', 'Editar módulo', async () => {
+          const v = await formulario('Editar módulo', [
+            { k: 'corto', etq: 'Nombre corto', req: true }, { k: 'nombre', etq: 'Nombre completo', req: true },
+            { k: 'color', etq: 'Color', tipo: 'color' }], m);
+          if (v) { Object.assign(m, v); await guardar(); } // la carpeta no se renombra para no romper adjuntos
+        }),
+        btnIco('carpeta', 'Abrir carpeta del módulo', () => window.api.carpeta(m.carpeta)))),
+    h('div', { class: 'pestanas', role: 'tablist', style: { '--c': m.color } }, pest.map(([k, t]) =>
       h('button', { role: 'tab', 'aria-selected': String(estado.pestana === k), class: estado.pestana === k ? 'activo' : '',
         onclick: () => { estado.pestana = k; render(); } }, t))),
     cuerpo,
@@ -221,16 +312,17 @@ function vistaApuntes(m) {
   };
   return [
     h('button', { class: 'btn prim', onclick: () => editar(null) }, '+ Apunte'), h('p'),
-    lista.length ? h('div', { class: 'lista' }, lista.map((ap) => h('div', { class: 'fila' },
+    lista.length ? h('div', { class: 'lista' }, lista.map((ap) => h('div', { class: 'fila', style: { '--c': m.color } },
       h('div', { class: 'crece' },
-        h('div', { class: 'titulo' }, ap.titulo), h('div', { class: 'meta' }, 'Actualizado ' + fmtFecha(ap.fecha)),
-        ap.texto ? h('div', { class: 'desc' }, ap.texto) : null, vistaAdjuntos(ap)),
-      h('button', { class: 'btn mini', onclick: () => adjuntarA(ap, m.id, 'Apuntes') }, 'Adjuntar'),
-      h('button', { class: 'btn mini', onclick: () => editar(ap) }, 'Editar'),
-      h('button', { class: 'btn mini peligro', onclick: async () => {
-        if (!confirm(`¿Borrar el apunte "${ap.titulo}"? (los adjuntos se quedan en la carpeta)`)) return;
-        D.apuntes = D.apuntes.filter((x) => x !== ap); await guardar();
-      } }, 'Borrar'))))
+        h('button', { class: 'titulo', onclick: () => editar(ap), title: 'Editar' }, ap.titulo), h('div', { class: 'meta' }, 'Actualizado ' + fmtFecha(ap.fecha)),
+        ap.texto ? h('div', { class: 'desc recorte' }, ap.texto) : null, vistaAdjuntos(ap)),
+      h('div', { class: 'acciones-fila' },
+        btnIco('clip', 'Adjuntar archivo', () => adjuntarA(ap, m.id, 'Apuntes')),
+        btnIco('lapiz', 'Editar', () => editar(ap)),
+        btnIco('papelera', 'Borrar', async () => {
+          if (!confirm(`¿Borrar el apunte "${ap.titulo}"? (los adjuntos se quedan en la carpeta)`)) return;
+          D.apuntes = D.apuntes.filter((x) => x !== ap); await guardar();
+        }, 'peligro')))))
       : h('div', { class: 'vacio' }, 'Sin apuntes. Puedes escribirlos aquí o adjuntar PDFs e imágenes.'),
   ];
 }
@@ -339,7 +431,7 @@ async function preguntarIA(texto) {
 async function vistaIA() {
   const cab = h('div', { class: 'cabecera' },
     h('div', { class: 'crece' }, h('h1', {}, 'Asistente IA'),
-      h('p', { class: 'sub' }, 'Claude Sonnet · conoce tus módulos, apuntes, tareas y notas. Puede apuntarte tareas y exámenes.')),
+      h('p', { class: 'sub' }, 'Claude Opus 5.5 · conoce tus módulos, apuntes, tareas y notas. Puede apuntarte tareas y exámenes.')),
     IA.historial.length ? h('button', { class: 'btn', onclick: () => { IA.limpiar(); render(); } }, 'Nueva conversación') : null);
   if (!(await IA.tieneClave())) {
     return [cab, h('div', { class: 'vacio' }, 'Falta tu clave de API de Anthropic. ', h('button', { class: 'btn mini', onclick: () => ir('ajustes') }, 'Ir a Ajustes'))];
@@ -409,7 +501,7 @@ async function seccionOneDrive() {
         ajustesMsg.onedrive = null; await recargar();
       } catch (e) { ajustesMsg.onedrive = { error: e.message }; render(); }
     } }, 'Conectar'),
-    msg?.codigo ? h('div', { class: 'codigo' },
+    msg?.codigo ? h('div', { class: 'caja-codigo' },
       h('p', {}, '1. Pulsa este botón para abrir la página de Microsoft:'),
       h('button', { class: 'btn', onclick: () => window.api.abrirWeb(msg.url) }, msg.url),
       h('p', {}, '2. Escribe este código y entra con tu cuenta de Microsoft (la de OneDrive):'),
@@ -468,7 +560,7 @@ async function seccionAula() {
 async function seccionIA() {
   const tiene = await IA.tieneClave();
   const clave = h('input', { type: 'password', placeholder: tiene ? '•••••••• (guardada)' : 'sk-ant-…', autocomplete: 'off' });
-  return [h('h2', {}, 'Asistente IA (Claude Sonnet)'),
+  return [h('h2', {}, 'Asistente IA (Claude Opus 5.5)'),
     h('p', { class: 'sub' }, 'La clave de API se guarda cifrada solo en este dispositivo (no va a OneDrive). En el móvil tendrás que ponerla también.'),
     h('label', { class: 'campo' }, 'Clave de API de Anthropic', clave),
     h('button', { class: 'btn prim', onclick: async () => { await IA.guardarClave(clave.value); ajustesMsg.ia = clave.value.trim() ? 'Clave guardada.' : 'Clave borrada.'; render(); } }, 'Guardar clave'),
@@ -489,19 +581,27 @@ async function vistaAjustes() {
 }
 
 // ---------- navegación ----------
-function ir(vista, modulo) { estado.vista = vista; if (modulo) { estado.modulo = modulo; estado.pestana = 'tareas'; } render(); document.getElementById('vista').focus(); }
+function ir(vista, modulo) { estado.vista = vista; estado.fechaRapida = ''; if (modulo) { estado.modulo = modulo; estado.pestana = 'tareas'; } render(); document.getElementById('vista').focus(); }
 
+// Menú de iconos que se despliega al pasar el ratón; los módulos van en un desplegable
 function renderNav() {
-  const b = (txt, activo, fn, color) => h('button', { class: activo ? 'activo' : '', onclick: fn, 'aria-current': activo ? 'page' : null },
-    color ? h('span', { class: 'punto', style: { background: color } }) : null, txt);
+  const b = (icono, txt, activo, fn) => h('button', { class: 'nav-btn' + (activo ? ' activo' : ''), onclick: fn, 'aria-current': activo ? 'page' : null, title: txt },
+    ico(icono), h('span', { class: 'txt' }, txt));
+  const abierto = estado.modsAbierto ?? true;
+  const enModulo = estado.vista === 'modulo';
   document.getElementById('nav').replaceChildren(
-    b('🏠  Inicio', estado.vista === 'inicio', () => ir('inicio')),
-    b('📅  Calendario', estado.vista === 'calendario', () => ir('calendario')),
-    b('🤖  Asistente IA', estado.vista === 'ia', () => { estado.alFinal = true; ir('ia'); }),
-    h('div', { class: 'sep' }, 'Módulos'),
-    ...D.modulos.map((m) => b(m.corto, estado.vista === 'modulo' && estado.modulo === m.id, () => ir('modulo', m.id), m.color)),
-    h('div', { class: 'sep' }, ''),
-    b('⚙  Ajustes', estado.vista === 'ajustes', () => ir('ajustes')));
+    b('inicio', 'Inicio', estado.vista === 'inicio', () => ir('inicio')),
+    b('calendario', 'Calendario', estado.vista === 'calendario', () => ir('calendario')),
+    h('button', { class: 'nav-btn' + (enModulo && !abierto ? ' activo' : ''), 'aria-expanded': String(abierto), title: 'Módulos',
+      onclick: () => { estado.modsAbierto = !abierto; renderNav(); } },
+      ico('modulos'), h('span', { class: 'txt' }, 'Módulos'), h('span', { class: 'txt flecha' + (abierto ? ' abierta' : '') }, '▾')),
+    abierto ? h('div', { class: 'submenu' }, D.modulos.map((m) => h('button', {
+      class: 'sub-btn' + (enModulo && estado.modulo === m.id ? ' activo' : ''), style: { '--c': m.color }, title: `${m.codigo} · ${m.nombre}`,
+      'aria-current': enModulo && estado.modulo === m.id ? 'page' : null, onclick: () => ir('modulo', m.id) },
+      h('span', { class: 'punto' }), h('span', { class: 'txt' }, m.corto)))) : null,
+    b('ia', 'Asistente IA', estado.vista === 'ia', () => { estado.alFinal = true; ir('ia'); }),
+    h('div', { class: 'relleno' }),
+    b('ajustes', 'Ajustes', estado.vista === 'ajustes', () => ir('ajustes')));
 }
 
 let pintando = 0;
