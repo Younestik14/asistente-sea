@@ -28,7 +28,7 @@
   // ---------- sincronización entre dispositivos ----------
   // Cada registro lleva `mod` (ms); los borrados dejan una lápida en `borrados[id]`.
   // shortcut: usa el reloj de cada dispositivo; si un reloj va muy desfasado puede ganar la versión antigua.
-  const COLS = ['modulos', 'items', 'apuntes'];
+  const COLS = ['modulos', 'items', 'apuntes', 'horario', 'recordatorios'];
   const sinMod = (r) => JSON.stringify({ ...r, mod: 0 });
 
   // Compara con la última versión guardada y sella lo cambiado/borrado
@@ -81,14 +81,37 @@
     ['EMP', 'Fase de empresa (FP Dual)', 'Fase de empresa'],
   ];
   const COLORES = ['#2f7de1', '#e0742f', '#2fa86b', '#a24fd6', '#d6435b', '#1aa3a3', '#7a9a1e', '#c28a12', '#5b6b8c'];
+  // Horario de 2º SEA (foto del horario del centro): 6 franjas por día, 1-3 antes del descanso
+  // shortcut: el viernes se dedujo por colores de una foto recortada; corregible en datos.json
+  const HORARIO = {
+    1: ['0602', '0526', '1710', '1710', '0521', '0521'],
+    2: ['0522', '0522', '0602', '0602', '0602', '0602'],
+    3: ['0521', '0521', '0521', '0517', '0517', '0517'],
+    4: ['1708', '0522', '0522', '0517', '0517', '0517'],
+    5: ['0521', '0521', '0522', '0522', 'OPT', 'OPT'],
+  };
+  const horarioInicial = () => Object.entries(HORARIO).flatMap(([dia, mods]) =>
+    mods.map((modulo, i) => ({ id: `h${dia}-${i + 1}`, dia: Number(dia), franja: i + 1, modulo })));
+
   const datosIniciales = () => ({
     version: 1,
     modulos: MODULOS.map(([codigo, nombre, corto], i) => ({
       id: codigo, codigo, nombre, corto, color: COLORES[i], carpeta: `${codigo} ${corto}`, ras: [],
     })),
-    items: [], apuntes: [], avisados: [], borrados: {}, moodle: {},
+    items: [], apuntes: [], horario: horarioInicial(), recordatorios: [], avisados: [], borrados: {}, moodle: {},
   });
 
-  const api = { ponderada, notaRA, notaModulo, pendientesDeAviso, marcarCambios, fusionar, datosIniciales };
+  // Módulos de un día de la semana (1 = lunes) agrupando franjas seguidas del mismo módulo
+  function clasesDelDia(horario, dia) {
+    const out = [];
+    for (const f of (horario || []).filter((x) => x.dia === dia).sort((a, b) => a.franja - b.franja)) {
+      const ult = out[out.length - 1];
+      if (ult && ult.modulo === f.modulo && ult.hasta === f.franja - 1) ult.hasta = f.franja;
+      else out.push({ modulo: f.modulo, desde: f.franja, hasta: f.franja });
+    }
+    return out;
+  }
+
+  const api = { ponderada, notaRA, notaModulo, pendientesDeAviso, marcarCambios, fusionar, datosIniciales, horarioInicial, clasesDelDia };
   if (typeof module !== 'undefined') module.exports = api; else root.Calc = api;
 })(this);

@@ -1,8 +1,0 @@
-{
-  "appId": "es.younes.asistentesea",
-  "appName": "Asistente SEA",
-  "webDir": "www",
-  "plugins": {
-    "SystemBars": { "insetsHandling": "native" }
-  }
-}

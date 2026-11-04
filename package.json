@@ -6,8 +6,8 @@
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node src/calc.test.js",
-    "dist": "electron-builder --win portable --x64"
+    "test": "node src/calc.test.js && npm --prefix extension-claude test",
+    "dist": "npm --prefix extension-claude run construir && electron-builder --win portable --x64"
   },
   "build": {
     "appId": "es.younes.asistentesea",
@@ -21,7 +21,13 @@
     },
     "portable": {
       "artifactName": "AsistenteSEA.exe"
-    }
+    },
+    "extraResources": [
+      {
+        "from": "extension-claude/asistente-sea.mcpb",
+        "to": "asistente-sea.mcpb"
+      }
+    ]
   },
   "devDependencies": {
     "electron": "45.2.2",

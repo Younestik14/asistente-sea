@@ -1,5 +1,5 @@
 node_modules/
 dist/
-movil/www/
-movil/android/
-movil/node_modules/
+extension-claude/node_modules/
+extension-claude/paquete/
+extension-claude/*.mcpb

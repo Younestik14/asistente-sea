@@ -1,7 +1,9 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, Notification, nativeImage, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, Notification, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const Calc = require('./calc');
+const Aula = require('./aula-main');
 
 let raiz, archivo, win, tray, salir = false, ultimoEscrito = null;
 
@@ -92,28 +94,19 @@ function comprobarAvisos() {
   avisarCambio();
 }
 
-// Claves (Aula Virtual, Claude): cifradas con la cuenta de Windows y fuera de OneDrive, solo en este equipo
-const archivoSecretos = () => path.join(app.getPath('userData'), 'secretos.json');
-function secretos() { try { return leer(archivoSecretos()); } catch { return {}; } }
-function getSecreto(k) {
-  const v = secretos()[k];
-  if (!v) return null;
-  if (typeof v === 'object') return v.plano; // equipo sin cifrado disponible (no ocurre en Windows)
-  try { return safeStorage.decryptString(Buffer.from(v, 'base64')); } catch { return null; }
-}
-function setSecreto(k, v) {
-  const s = secretos();
-  if (!v) delete s[k];
-  else s[k] = safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(v).toString('base64') : { plano: v };
-  fs.writeFileSync(archivoSecretos(), JSON.stringify(s));
+// La extensión de Claude Desktop busca aquí la carpeta de datos (el Escritorio puede estar redirigido a OneDrive)
+function publicarRuta() {
+  try { fs.writeFileSync(path.join(os.homedir(), '.asistente-sea.json'), JSON.stringify({ raiz })); } catch { /* no crítico */ }
 }
 
-async function http({ url, method = 'GET', headers = {}, form, json }) {
-  const opts = { method, headers: { ...headers } };
-  if (form) { opts.body = new URLSearchParams(form).toString(); opts.headers['content-type'] = 'application/x-www-form-urlencoded'; }
-  if (json) { opts.body = JSON.stringify(json); opts.headers['content-type'] = 'application/json'; }
-  const r = await fetch(url, opts);
-  return { status: r.status, texto: await r.text() };
+async function instalarExtension() {
+  const origen = app.isPackaged ? path.join(process.resourcesPath, 'asistente-sea.mcpb') : path.join(__dirname, '..', 'extension-claude', 'asistente-sea.mcpb');
+  if (!fs.existsSync(origen)) throw new Error('No encuentro el archivo de la extensión.');
+  const destino = path.join(raiz, 'Extensión Claude', 'asistente-sea.mcpb');
+  fs.mkdirSync(path.dirname(destino), { recursive: true });
+  fs.copyFileSync(origen, destino);
+  const err = await shell.openPath(destino); // Claude Desktop abre los .mcpb y pregunta si instalar
+  if (err) throw new Error('No se pudo abrir Claude Desktop (' + err + '). ¿Está instalado? También puedes arrastrar el archivo de la carpeta "Extensión Claude" a Claude Desktop → Ajustes → Extensiones.');
 }
 
 function mostrar() {
@@ -144,8 +137,8 @@ else {
     fs.mkdirSync(raiz, { recursive: true });
     absorberConflictos();
     guardarFusionando(cargar());
+    publicarRuta();
 
-    ipcMain.handle('plataforma', () => 'pc');
     ipcMain.handle('cargar', () => cargar());
     ipcMain.handle('guardar', (_e, d) => guardarFusionando(d));
     ipcMain.handle('adjuntar', async (_e, carpetaModulo, sub) => {
@@ -164,18 +157,15 @@ else {
     ipcMain.handle('abrir', (_e, rel) => shell.openPath(ruta(rel)));
     ipcMain.handle('carpeta', (_e, rel) => shell.openPath(ruta(rel || '.')));
     ipcMain.handle('raiz', () => raiz);
-    ipcMain.handle('http', (_e, req) => http(req));
-    ipcMain.handle('abrir-web', (_e, url) => { if (/^https:\/\//.test(url)) shell.openExternal(url); });
-    ipcMain.handle('descargar', async (_e, url, rel) => {
-      const r = await fetch(url);
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const destino = ruta(rel);
-      fs.mkdirSync(path.dirname(destino), { recursive: true });
-      fs.writeFileSync(destino, Buffer.from(await r.arrayBuffer()));
-      return true;
+    ipcMain.handle('abrir-claude', (_e, q) => shell.openExternal('claude://claude.ai/new' + (q ? '?q=' + encodeURIComponent(q) : '')));
+    ipcMain.handle('instalar-extension', () => instalarExtension());
+    ipcMain.handle('aula-leer', (_e, origen) => {
+      const u = new URL(origen);
+      if (u.protocol !== 'https:') throw new Error('La dirección debe empezar por https://');
+      return Aula.leer(u.origin, win);
     });
-    ipcMain.handle('secreto', (_e, k) => getSecreto(k));
-    ipcMain.handle('set-secreto', (_e, k, v) => setSecreto(k, v));
+    ipcMain.handle('aula-descargar', (_e, url, relDir) => Aula.descargar(url, relDir, ruta));
+    ipcMain.handle('aula-salir', () => Aula.salir());
     ipcMain.handle('autoarranque', () => app.getLoginItemSettings().openAtLogin);
     ipcMain.handle('set-autoarranque', (_e, on) => {
       app.setLoginItemSettings({ openAtLogin: !!on, path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, args: ['--oculto'] });

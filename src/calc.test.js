@@ -41,4 +41,10 @@ assert.ok(C.fusionar(pc, tarde).items.some((i) => i.titulo === 'B2'));
 // Sin cambios no se sella nada
 const igual = clon(base); C.marcarCambios(base, igual, 400);
 assert.strictEqual(igual.items[0].mod, undefined);
+// --- horario ---
+const hor = C.horarioInicial();
+assert.strictEqual(hor.length, 30);
+assert.deepStrictEqual(C.clasesDelDia(hor, 2), [{ modulo: '0522', desde: 1, hasta: 2 }, { modulo: '0602', desde: 3, hasta: 6 }]);
+assert.deepStrictEqual(C.clasesDelDia(hor, 1).map((c) => c.modulo), ['0602', '0526', '1710', '0521']);
+assert.deepStrictEqual(C.clasesDelDia(hor, 6), []);
 console.log('OK calc');

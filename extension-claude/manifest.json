@@ -1,0 +1,26 @@
+{
+  "manifest_version": "0.3",
+  "name": "asistente-sea",
+  "display_name": "Asistente SEA",
+  "version": "1.0.0",
+  "description": "Tu agenda, tareas, exámenes, notas y apuntes de 2º de SEA dentro de Claude.",
+  "long_description": "Conecta Claude Desktop con la app Asistente SEA. Claude puede ver tu agenda y horario, tus tareas, entregas y exámenes, tus notas por RA y del Aula Virtual, y tus apuntes; y también apuntar tareas, exámenes y apuntes mentales. Los datos se leen de la carpeta 'Asistente SEA' de tu Escritorio (OneDrive).",
+  "author": { "name": "Younesse Tikent Tifaoui" },
+  "icon": "icon.png",
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.js",
+    "mcp_config": { "command": "node", "args": ["${__dirname}/server/index.js"] }
+  },
+  "tools": [
+    { "name": "ver_agenda", "description": "Agenda de un día: clases, entregas y exámenes próximos, apuntes mentales" },
+    { "name": "listar_pendientes", "description": "Tareas, entregas y exámenes pendientes" },
+    { "name": "ver_modulos", "description": "Módulos con su media, notas por RA y del Aula Virtual" },
+    { "name": "ver_horario", "description": "Horario semanal de clases" },
+    { "name": "leer_apuntes", "description": "Texto de tus apuntes" },
+    { "name": "crear_elemento", "description": "Apuntar una tarea, entrega o examen" },
+    { "name": "editar_elemento", "description": "Marcar como hecho o cambiar fecha/título" },
+    { "name": "anotar", "description": "Añadir un apunte mental a la agenda" }
+  ],
+  "compatibility": { "platforms": ["win32", "darwin", "linux"], "runtimes": { "node": ">=18.0.0" } }
+}

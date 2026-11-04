@@ -110,6 +110,7 @@ const ICONOS = {
   carpeta: '<path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>',
   izq: '<path d="M15 5l-7 7 7 7"/>', der: '<path d="M9 5l7 7-7 7"/>',
   rayo: '<path d="M13 2L5 13h6l-1 9 8-11h-6z"/>',
+  semana: '<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 10h18M9 10v10M15 10v10"/>',
 };
 function ico(n, cls = 'ico') {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -203,7 +204,7 @@ function tarjetasModulos() {
   }));
 }
 
-function vistaInicio() {
+function vistaSemana() {
   const hoy = hoyISO();
   const lunes = lunesDe(new Date()); lunes.setDate(lunes.getDate() + 7 * (estado.semana || 0));
   const dias = [...Array(7)].map((_, i) => { const d = new Date(lunes); d.setDate(lunes.getDate() + i); return d; });
@@ -292,7 +293,8 @@ function vistaModulo() {
             { k: 'color', etq: 'Color', tipo: 'color' }], m);
           if (v) { Object.assign(m, v); await guardar(); } // la carpeta no se renombra para no romper adjuntos
         }),
-        btnIco('carpeta', 'Abrir carpeta del módulo', () => window.api.carpeta(m.carpeta)))),
+        btnIco('carpeta', 'Abrir carpeta del módulo', () => window.api.carpeta(m.carpeta)),
+        h('button', { class: 'btn btn-claude', onclick: () => preguntarClaude(`Usa Asistente SEA. Módulo ${m.codigo} ${m.nombre}: `) }, ico('ia'), 'Preguntar a Claude'))),
     h('div', { class: 'pestanas', role: 'tablist', style: { '--c': m.color } }, pest.map(([k, t]) =>
       h('button', { role: 'tab', 'aria-selected': String(estado.pestana === k), class: estado.pestana === k ? 'activo' : '',
         onclick: () => { estado.pestana = k; render(); } }, t))),
@@ -391,162 +393,105 @@ function vistaNotasAula(m) {
   ];
 }
 
-// ---------- Markdown mínimo y seguro (se escapa todo antes de dar formato) ----------
-function mdHtml(t) {
-  const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const inline = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>');
-  const out = []; let lista = null, codigo = null, tabla = null;
-  const cerrar = () => { if (lista) { out.push(`</${lista}>`); lista = null; } if (tabla) { out.push(tablaHtml(tabla)); tabla = null; } };
-  const tablaHtml = (filas) => {
-    const celdas = filas.filter((f) => !/^\|?\s*:?-{2,}/.test(f)).map((f) => f.replace(/^\||\|$/g, '').split('|').map((c) => inline(c.trim())));
-    return '<table>' + celdas.map((c, i) => '<tr>' + c.map((x) => i ? `<td>${x}</td>` : `<th>${x}</th>`).join('') + '</tr>').join('') + '</table>';
-  };
-  for (const l of t.split('\n')) {
-    if (l.trim().startsWith('```')) { if (codigo) { out.push(`<pre>${esc(codigo.join('\n'))}</pre>`); codigo = null; } else { cerrar(); codigo = []; } continue; }
-    if (codigo) { codigo.push(l); continue; }
-    if (/^\s*\|/.test(l)) { if (lista) cerrar(); (tabla ||= []).push(l.trim()); continue; }
-    if (tabla) cerrar();
-    let m;
-    if ((m = l.match(/^(#{1,4})\s+(.*)/))) { cerrar(); out.push(`<h4>${inline(m[2])}</h4>`); }
-    else if ((m = l.match(/^\s*[-*•]\s+(.*)/))) { if (lista !== 'ul') { cerrar(); out.push('<ul>'); lista = 'ul'; } out.push(`<li>${inline(m[1])}</li>`); }
-    else if ((m = l.match(/^\s*\d+[.)]\s+(.*)/))) { if (lista !== 'ol') { cerrar(); out.push('<ol>'); lista = 'ol'; } out.push(`<li>${inline(m[1])}</li>`); }
-    else if (!l.trim()) cerrar();
-    else { cerrar(); out.push(`<p>${inline(l)}</p>`); }
-  }
-  if (codigo) out.push(`<pre>${esc(codigo.join('\n'))}</pre>`);
-  cerrar();
-  return out.join('');
-}
-const md = (t) => { const d = h('div', { class: 'md' }); d.innerHTML = mdHtml(t); return d; };
+// ---------- Claude Desktop ----------
+// Abre Claude Desktop con la pregunta escrita; la extensión "Asistente SEA" le da acceso a tus datos
+function preguntarClaude(texto = '') { window.api.abrirClaude(texto); }
 
-// ---------- Asistente IA ----------
-let iaOcupado = false, iaError = '', iaBorrador = '';
-async function preguntarIA(texto) {
-  if (!texto.trim() || iaOcupado) return;
-  iaOcupado = true; iaError = ''; iaBorrador = ''; estado.alFinal = true; render();
-  try { await IA.enviar(texto); } catch (e) { iaError = e.message; iaBorrador = texto; }
-  iaOcupado = false; estado.alFinal = true; render();
-}
+// ---------- agenda diaria (pantalla de inicio) ----------
+const FRANJA = (n) => `${n}ª`;
+function vistaAgenda() {
+  const base = new Date(); base.setHours(12, 0, 0, 0); base.setDate(base.getDate() + (estado.dia || 0));
+  const iso = isoDe(base), hoy = hoyISO(), esHoy = iso === hoy;
+  const diaSemana = ((base.getDay() + 6) % 7) + 1; // 1 = lunes
+  const clases = Calc.clasesDelDia(D.horario, diaSemana);
+  const notas = D.recordatorios.filter((r) => r.fecha === iso);
+  const arrastradas = esHoy ? D.recordatorios.filter((r) => !r.hecho && r.fecha < iso) : [];
+  const pendientesDe = (mid) => ordenar(D.items.filter((i) => i.modulo === mid && !i.hecho && i.fecha && (i.fecha >= iso || i.tipo !== 'examen'))).slice(0, 4);
 
-async function vistaIA() {
-  const cab = h('div', { class: 'cabecera' },
-    h('div', { class: 'crece' }, h('h1', {}, 'Asistente IA'),
-      h('p', { class: 'sub' }, 'Claude Opus 5.5 · conoce tus módulos, apuntes, tareas y notas. Puede apuntarte tareas y exámenes.')),
-    IA.historial.length ? h('button', { class: 'btn', onclick: () => { IA.limpiar(); render(); } }, 'Nueva conversación') : null);
-  if (!(await IA.tieneClave())) {
-    return [cab, h('div', { class: 'vacio' }, 'Falta tu clave de API de Anthropic. ', h('button', { class: 'btn mini', onclick: () => ir('ajustes') }, 'Ir a Ajustes'))];
-  }
-  const burbujas = [];
-  for (const msg of IA.historial) {
-    if (msg.role === 'user' && typeof msg.content === 'string') burbujas.push(h('div', { class: 'burbuja yo' }, msg.content));
-    if (msg.role !== 'assistant') continue;
-    for (const b of msg.content) {
-      if (b.type === 'text' && b.text.trim()) burbujas.push(h('div', { class: 'burbuja ia' }, md(b.text)));
-      if (b.type === 'tool_use' && b.name === 'crear_elemento') {
-        burbujas.push(h('div', { class: 'apuntado' }, `📌 Apuntado: ${TIPOS[b.input.tipo] || ''} "${b.input.titulo}" · ${mod(b.input.modulo)?.corto || ''} · ${b.input.fecha ? fmtFecha(b.input.fecha) : 'sin fecha'}`));
-      }
-    }
-  }
-  if (iaOcupado) burbujas.push(h('div', { class: 'burbuja ia pensando' }, 'Pensando…'));
-  if (iaError) burbujas.push(h('div', { class: 'alerta', role: 'alert' }, '⚠ ' + iaError));
+  const nuevaNota = h('input', { placeholder: 'Apunta lo que tengas en la cabeza…', 'aria-label': 'Nueva nota', 'data-f': 'nota' });
+  const filaNota = (r) => h('div', { class: 'nota-dia' + (r.hecho ? ' hecho' : '') },
+    h('input', { type: 'checkbox', checked: r.hecho, 'aria-label': 'Hecho', onchange: async (e) => { r.hecho = e.target.checked; await guardar(); } }),
+    h('span', { class: 'crece' }, r.texto, r.fecha !== iso ? h('span', { class: 'meta' }, ' · del ' + fmtFecha(r.fecha)) : null),
+    btnIco('papelera', 'Borrar nota', async () => { D.recordatorios = D.recordatorios.filter((x) => x !== r); await guardar(); }, 'peligro'));
 
-  const selMod = h('select', { 'aria-label': 'Módulo para el repaso' }, D.modulos.map((m) => h('option', { value: m.id }, m.corto)));
-  const caja = h('textarea', { rows: 2, placeholder: 'Escribe tu pregunta… (Enter envía, Mayús+Enter salto de línea)', 'aria-label': 'Mensaje',
-    oninput: (e) => { iaBorrador = e.target.value; },
-    onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); preguntarIA(caja.value); } } });
-  caja.value = iaBorrador;
-  setTimeout(() => caja.focus(), 0);
-  return [cab,
-    burbujas.length ? h('div', { class: 'chat' }, burbujas) : h('div', { class: 'vacio' },
-      'Pregúntale dudas del temario (REBT, ICT, automatismos, CT…), pídele preguntas de repaso de tus apuntes o dile "apúntame el examen de redes el día 20".'),
-    h('div', { class: 'rapidas' },
-      h('button', { class: 'btn mini', onclick: () => preguntarIA('¿Qué tengo pendiente esta semana y la próxima? Ordénalo por prioridad.') }, '¿Qué tengo pendiente?'),
-      h('span', {}, selMod, h('button', { class: 'btn mini', onclick: () => preguntarIA(`Hazme 5 preguntas de repaso del módulo ${mod(selMod.value).codigo} ${mod(selMod.value).nombre}, basadas en mis apuntes de ese módulo si los hay. Pon las soluciones al final.`) }, 'Preguntas de repaso'))),
-    h('div', { class: 'entrada' }, caja, h('button', { class: 'btn prim', disabled: iaOcupado, onclick: () => preguntarIA(caja.value) }, 'Enviar')),
+  const titulo = esHoy ? 'Hoy' : estado.dia === 1 ? 'Mañana' : estado.dia === -1 ? 'Ayer' : base.toLocaleDateString('es-ES', { weekday: 'long' }).replace(/^./, (c) => c.toUpperCase());
+  return [
+    h('div', { class: 'cabecera' },
+      h('div', { class: 'crece' }, h('h1', {}, titulo),
+        h('p', { class: 'sub' }, base.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))),
+      h('div', { class: 'grupo' },
+        btnIco('izq', 'Día anterior', () => { estado.dia = (estado.dia || 0) - 1; render(); }),
+        h('button', { class: 'btn', onclick: () => { estado.dia = 0; render(); } }, 'Hoy'),
+        btnIco('der', 'Día siguiente', () => { estado.dia = (estado.dia || 0) + 1; render(); }),
+        h('button', { class: 'btn btn-claude', onclick: () => preguntarClaude(`Usa Asistente SEA y ayúdame a organizar el ${esHoy ? 'día de hoy' : 'día ' + iso}: qué clases tengo, qué entregas y exámenes se acercan y qué debería priorizar.`) },
+          ico('ia'), 'Organizar con Claude'))),
+    h('div', { class: 'agenda' },
+      h('section', { class: 'panel-notas', 'aria-label': 'Apuntes mentales' },
+        h('h2', {}, 'Apuntes mentales'),
+        h('form', { class: 'nota-nueva', onsubmit: async (e) => {
+          e.preventDefault();
+          const t = nuevaNota.value.trim(); if (!t) return;
+          D.recordatorios.push({ id: id(), fecha: iso, texto: t, hecho: false });
+          await guardar();
+          document.querySelector('[data-f="nota"]')?.focus();
+        } }, ico('mas', 'ico mas'), nuevaNota),
+        notas.length ? h('div', { class: 'notas-lista' }, notas.map(filaNota)) : h('p', { class: 'meta vacio-notas' }, 'Nada apuntado para este día.'),
+        arrastradas.length ? [h('h3', {}, `Pendientes de otros días (${arrastradas.length})`), h('div', { class: 'notas-lista' }, arrastradas.map(filaNota))] : null),
+      h('section', { class: 'panel-clases', 'aria-label': 'Clases del día' },
+        h('h2', {}, clases.length ? (esHoy ? 'Hoy te toca' : 'Ese día te toca') : 'Sin clase'),
+        clases.length ? clases.map((c) => {
+          const m = mod(c.modulo), pend = pendientesDe(c.modulo);
+          return h('div', { class: 'clase', style: { '--c': m?.color } },
+            h('div', { class: 'clase-cab' },
+              h('span', { class: 'franjas' }, c.desde === c.hasta ? `${FRANJA(c.desde)} hora` : `${FRANJA(c.desde)}–${FRANJA(c.hasta)} hora`),
+              h('button', { class: 'clase-nombre', onclick: () => ir('modulo', c.modulo) }, m?.corto || c.modulo)),
+            pend.length ? h('ul', { class: 'clase-pend' }, pend.map((it) => {
+              const d = diasHasta(it.fecha);
+              return h('li', {}, h('span', { class: 'etiqueta ' + it.tipo }, TIPOS[it.tipo]),
+                h('button', { class: 'enlace', onclick: () => editarItem(it) }, it.titulo),
+                h('span', { class: 'fecha ' + (d < 0 ? 'tarde' : d <= 7 ? 'pronto' : '') }, d === 0 ? 'hoy' : d === 1 ? 'mañana' : d < 0 ? `hace ${-d} d` : `en ${d} d`));
+            })) : h('p', { class: 'meta' }, 'Nada pendiente en este módulo.'));
+        }) : h('div', { class: 'vacio' }, diaSemana > 5 ? 'Fin de semana: no tienes clase.' : 'No hay clases en el horario para este día.')),
+    ),
   ];
 }
 
-const campoTexto = (etq, attrs) => h('label', { class: 'campo' }, etq, h('input', attrs));
+// ---------- ajustes ----------
 let ajustesMsg = {}; // mensajes de estado por sección
 
-async function seccionOneDrive() {
-  if (PLATAFORMA === 'pc') {
-    const raiz = await window.api.raiz(), enOneDrive = /onedrive/i.test(raiz);
-    return [
-      h('h2', {}, 'Carpeta de datos y OneDrive'),
-      h('p', {}, h('code', {}, raiz), ' ', h('button', { class: 'btn mini', onclick: () => window.api.carpeta('.') }, 'Abrir')),
-      h('p', { class: enOneDrive ? 'ok' : 'alerta' }, enOneDrive
-        ? '✅ La carpeta está dentro de OneDrive: se sincroniza con tu otro PC y con el móvil. Si cambias algo en otro dispositivo, aquí se actualiza solo.'
-        : '⚠ Esta carpeta no parece estar en OneDrive. Activa en OneDrive (Configuración → Sincronizar y hacer copia de seguridad) la copia de seguridad del Escritorio.'),
-      h('p', { class: 'sub' }, 'datos.json guarda todo (datos.json.bak es la copia anterior). Si dos dispositivos editan a la vez, la app fusiona los cambios y guarda las copias de conflicto de OneDrive en _conflictos_fusionados.'),
-    ];
-  }
-  const od = window.api.onedrive;
-  if (await od.conectado()) {
-    return [h('h2', {}, 'OneDrive'),
-      h('p', { class: 'ok' }, `✅ Conectado como ${await od.cuenta()}. Carpeta: ${await window.api.raiz()}`),
-      h('button', { class: 'btn', onclick: async () => { await recargar(); } }, 'Sincronizar ahora'), ' ',
-      h('button', { class: 'btn peligro', onclick: async () => { if (confirm('¿Desconectar OneDrive en este móvil?')) { await od.desconectar(); render(); } } }, 'Desconectar')];
-  }
-  const cid = h('input', { value: (await od.clientId()) || '', placeholder: 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx' });
-  const msg = ajustesMsg.onedrive;
-  return [h('h2', {}, 'Conectar OneDrive'),
-    h('p', { class: 'sub' }, 'Pega el "Id. de aplicación (cliente)" que creaste en el portal de Microsoft y pulsa Conectar.'),
-    h('label', { class: 'campo' }, 'Id. de aplicación (cliente)', cid),
-    h('button', { class: 'btn prim', onclick: async () => {
-      try {
-        const r = await od.iniciar(cid.value.trim());
-        ajustesMsg.onedrive = r; render();
-        await r.esperar;
-        ajustesMsg.onedrive = null; await recargar();
-      } catch (e) { ajustesMsg.onedrive = { error: e.message }; render(); }
-    } }, 'Conectar'),
-    msg?.codigo ? h('div', { class: 'caja-codigo' },
-      h('p', {}, '1. Pulsa este botón para abrir la página de Microsoft:'),
-      h('button', { class: 'btn', onclick: () => window.api.abrirWeb(msg.url) }, msg.url),
-      h('p', {}, '2. Escribe este código y entra con tu cuenta de Microsoft (la de OneDrive):'),
-      h('div', { class: 'nota-final' }, msg.codigo),
-      h('p', { class: 'meta' }, '3. Vuelve aquí: se conectará solo en unos segundos.')) : null,
-    msg?.error ? h('p', { class: 'alerta' }, '⚠ ' + msg.error) : null];
+async function seccionCarpeta() {
+  const raiz = await window.api.raiz(), enOneDrive = /onedrive/i.test(raiz);
+  return [
+    h('h2', {}, 'Carpeta de datos y OneDrive'),
+    h('p', {}, h('code', {}, raiz), ' ', h('button', { class: 'btn mini', onclick: () => window.api.carpeta('.') }, 'Abrir')),
+    h('p', { class: enOneDrive ? 'ok' : 'alerta' }, enOneDrive
+      ? '✅ La carpeta está dentro de OneDrive: se sincroniza con tu otro PC. Si cambias algo en el otro equipo, aquí se actualiza solo.'
+      : '⚠ Esta carpeta no parece estar en OneDrive. Activa en OneDrive (Configuración → Sincronizar y hacer copia de seguridad) la copia de seguridad del Escritorio.'),
+    h('p', { class: 'sub' }, 'datos.json guarda todo (datos.json.bak es la copia anterior). Si dos equipos editan a la vez, la app fusiona los cambios y guarda las copias de conflicto de OneDrive en _conflictos_fusionados.'),
+  ];
 }
 
 async function seccionAula() {
-  const msg = ajustesMsg.aula;
-  if (!(await Moodle.conectado())) {
-    const url = h('input', { value: D.moodle?.base || '', placeholder: 'https://… (la dirección que usas en la app Moodle)', type: 'url' });
-    const usu = h('input', { value: D.moodle?.usuario || '', autocomplete: 'username' });
-    const pas = h('input', { type: 'password', autocomplete: 'current-password' });
-    return [h('h2', {}, 'Aula Virtual'),
-      h('p', { class: 'sub' }, 'Con los mismos datos que usas en la app Moodle. La contraseña no se guarda: solo se usa para obtener un permiso de acceso que queda cifrado en este dispositivo.'),
-      h('label', { class: 'campo' }, 'Dirección del Aula Virtual', url),
-      h('label', { class: 'campo' }, 'Usuario', usu),
-      h('label', { class: 'campo' }, 'Contraseña', pas),
-      h('button', { class: 'btn prim', disabled: msg === 'conectando', onclick: async () => {
-        ajustesMsg.aula = 'conectando'; render();
-        try { await Moodle.conectar(url.value, usu.value, pas.value); ajustesMsg.aula = null; }
-        catch (e) { ajustesMsg.aula = { error: e.message }; }
-        render();
-      } }, msg === 'conectando' ? 'Conectando y sincronizando…' : 'Conectar'),
-      msg?.error ? h('p', { class: 'alerta' }, '⚠ ' + msg.error) : null];
-  }
-  const m = D.moodle, inf = m.informe;
+  const m = D.moodle || {}, msg = ajustesMsg.aula, inf = m.informe;
+  const url = h('input', { type: 'url', value: m.base || 'https://aulavirtual.murciaeduca.es', 'aria-label': 'Dirección del Aula Virtual' });
   return [h('h2', {}, 'Aula Virtual'),
-    h('p', { class: 'ok' }, `✅ Conectado como ${m.nombre || m.usuario} en ${m.sitio || m.base}`),
-    h('p', { class: 'meta' }, m.ultima ? 'Última sincronización: ' + new Date(m.ultima).toLocaleString('es-ES') + ' (se repite sola cada 6 h al abrir la app)' : ''),
-    inf ? h('p', { class: 'meta' }, `Última vez: ${inf.tareas} entregas, ${inf.examenes} cuestionarios, ${inf.archivos} archivos nuevos.`) : null,
-    inf?.errores?.length ? h('details', {}, h('summary', { class: 'alerta' }, `${inf.errores.length} aviso(s)`), h('ul', {}, inf.errores.map((e) => h('li', {}, e)))) : null,
+    h('p', { class: 'sub' }, 'Al pulsar "Actualizar" se abre el Aula Virtual en una ventana. Si no tienes la sesión abierta, entra con tu usuario como siempre; la app lee las tareas, las calificaciones y los materiales y cierra la ventana. Tu contraseña no pasa por la app.'),
+    h('label', { class: 'campo' }, 'Dirección del Aula Virtual', url),
     h('label', { class: 'interruptor' },
-      h('input', { type: 'checkbox', checked: m.materiales !== false, onchange: async (e) => { m.materiales = e.target.checked; await guardar(); } }),
+      h('input', { type: 'checkbox', checked: m.materiales !== false, onchange: async (e) => { D.moodle = { ...D.moodle, materiales: e.target.checked }; await guardar(); } }),
       h('div', {}, h('strong', {}, 'Descargar materiales'), h('div', { class: 'meta' }, 'Guarda los archivos de cada curso en la carpeta del módulo, en "Materiales Aula".'))),
     h('p'),
-    h('button', { class: 'btn prim', disabled: msg === 'sincronizando', onclick: async () => {
-      ajustesMsg.aula = 'sincronizando'; render();
-      try { await Moodle.sincronizar({ materiales: m.materiales !== false }); ajustesMsg.aula = null; }
-      catch (e) { ajustesMsg.aula = { error: e.message }; }
+    h('button', { class: 'btn prim', disabled: msg === 'leyendo', onclick: async () => {
+      ajustesMsg.aula = 'leyendo'; render();
+      try { await Aula.actualizar(url.value); ajustesMsg.aula = null; } catch (e) { ajustesMsg.aula = { error: e.message }; }
       render();
-    } }, msg === 'sincronizando' ? 'Sincronizando…' : 'Sincronizar ahora'), ' ',
-    h('button', { class: 'btn peligro', onclick: async () => { if (confirm('¿Desconectar el Aula Virtual en este dispositivo?')) await Moodle.desconectar(); } }, 'Desconectar'),
-    msg?.error ? h('p', { class: 'alerta' }, '⚠ ' + msg.error) : null,
+    } }, msg === 'leyendo' ? 'Leyendo el Aula Virtual…' : 'Actualizar desde el Aula Virtual'), ' ',
+    h('button', { class: 'btn', onclick: async () => { if (confirm('¿Cerrar la sesión del Aula Virtual en este equipo?')) { await window.api.aulaSalir(); ajustesMsg.aula = { ok: 'Sesión cerrada.' }; render(); } } }, 'Cerrar sesión'),
+    msg?.error ? h('p', { class: 'alerta', role: 'alert' }, '⚠ ' + msg.error) : null,
+    msg?.ok ? h('p', { class: 'ok' }, msg.ok) : null,
+    m.ultima ? h('p', { class: 'meta' }, 'Última actualización: ' + new Date(m.ultima).toLocaleString('es-ES')
+      + (inf ? ` · ${inf.tareas} entregas, ${inf.examenes} cuestionarios, ${inf.archivos} archivos nuevos` : '')) : null,
+    inf?.errores?.length ? h('details', {}, h('summary', { class: 'alerta' }, `${inf.errores.length} aviso(s)`), h('ul', {}, inf.errores.map((e) => h('li', {}, e)))) : null,
     m.cursos?.length ? [
       h('h3', {}, '¿A qué módulo corresponde cada curso?'),
       h('table', {}, h('tbody', {}, m.cursos.map((c) => h('tr', {},
@@ -554,30 +499,29 @@ async function seccionAula() {
         h('td', {}, h('select', { 'aria-label': 'Módulo de ' + c.nombre, onchange: async (e) => { m.mapa[c.id] = e.target.value; await guardar(); } },
           h('option', { value: '', selected: !m.mapa[c.id] }, 'No importar'),
           D.modulos.map((x) => h('option', { value: x.id, selected: m.mapa[c.id] === x.id }, `${x.codigo} · ${x.corto}`)))))))),
-      h('p', { class: 'meta' }, 'Al cambiar un curso de módulo, pulsa "Sincronizar ahora".')] : null];
+      h('p', { class: 'meta' }, 'Al cambiar un curso de módulo, vuelve a pulsar "Actualizar".')] : null];
 }
 
-async function seccionIA() {
-  const tiene = await IA.tieneClave();
-  const clave = h('input', { type: 'password', placeholder: tiene ? '•••••••• (guardada)' : 'sk-ant-…', autocomplete: 'off' });
-  return [h('h2', {}, 'Asistente IA (Claude Opus 5.5)'),
-    h('p', { class: 'sub' }, 'La clave de API se guarda cifrada solo en este dispositivo (no va a OneDrive). En el móvil tendrás que ponerla también.'),
-    h('label', { class: 'campo' }, 'Clave de API de Anthropic', clave),
-    h('button', { class: 'btn prim', onclick: async () => { await IA.guardarClave(clave.value); ajustesMsg.ia = clave.value.trim() ? 'Clave guardada.' : 'Clave borrada.'; render(); } }, 'Guardar clave'),
-    ajustesMsg.ia ? h('span', { class: 'ok' }, ' ' + ajustesMsg.ia) : null,
-    tiene ? [' ', h('button', { class: 'btn peligro', onclick: async () => { await IA.guardarClave(''); ajustesMsg.ia = 'Clave borrada.'; render(); } }, 'Borrar clave')] : null];
+function seccionClaude() {
+  return [h('h2', {}, 'Claude Desktop'),
+    h('p', { class: 'sub' }, 'Instala la extensión "Asistente SEA" en Claude Desktop (una vez en cada ordenador). Después, en cualquier chat de Claude Desktop puedes pedirle cosas como "¿qué tengo esta semana?", "apúntame el examen de CT el día 20" o "hazme preguntas de repaso con mis apuntes de ICT".'),
+    h('button', { class: 'btn prim', onclick: async () => {
+      try { await window.api.instalarExtension(); ajustesMsg.claude = 'Se ha abierto Claude Desktop: pulsa "Instalar" en la ventana que aparece.'; }
+      catch (e) { ajustesMsg.claude = '⚠ ' + e.message; }
+      render();
+    } }, 'Instalar extensión en Claude Desktop'), ' ',
+    h('button', { class: 'btn btn-claude', onclick: () => preguntarClaude('Usa Asistente SEA y dime qué tengo pendiente esta semana.') }, ico('ia'), 'Probar en Claude'),
+    ajustesMsg.claude ? h('p', { class: ajustesMsg.claude.startsWith('⚠') ? 'alerta' : 'ok' }, ajustesMsg.claude) : null];
 }
 
 async function vistaAjustes() {
-  const avisos = PLATAFORMA === 'pc' ? [
+  return [h('h1', {}, 'Ajustes'), await seccionCarpeta(), seccionClaude(), await seccionAula(),
     h('h2', {}, 'Avisos'),
     h('label', { class: 'interruptor' },
       h('input', { type: 'checkbox', checked: await window.api.autoarranque(), onchange: async (e) => { e.target.checked = await window.api.setAutoarranque(e.target.checked); } }),
       h('div', {}, h('strong', {}, 'Arrancar con Windows'),
         h('div', { class: 'meta' }, 'Se inicia minimizada en la bandeja y avisa 1 semana antes de cada entrega, tarea o examen.'))),
-    h('p', { class: 'sub' }, 'Al cerrar la ventana la app sigue en la bandeja del sistema (junto al reloj). Para cerrarla del todo: clic derecho en el icono → Salir.'),
-  ] : [h('h2', {}, 'Avisos'), h('p', { class: 'sub' }, 'El móvil te avisará 1 semana antes de cada entrega, tarea o examen (acepta el permiso de notificaciones).')];
-  return [h('h1', {}, 'Ajustes'), await seccionOneDrive(), await seccionAula(), await seccionIA(), avisos];
+    h('p', { class: 'sub' }, 'Al cerrar la ventana la app sigue en la bandeja del sistema (junto al reloj). Para cerrarla del todo: clic derecho en el icono → Salir.')];
 }
 
 // ---------- navegación ----------
@@ -590,7 +534,8 @@ function renderNav() {
   const abierto = estado.modsAbierto ?? true;
   const enModulo = estado.vista === 'modulo';
   document.getElementById('nav').replaceChildren(
-    b('inicio', 'Inicio', estado.vista === 'inicio', () => ir('inicio')),
+    b('inicio', 'Agenda de hoy', estado.vista === 'inicio', () => ir('inicio')),
+    b('semana', 'Semana', estado.vista === 'semana', () => ir('semana')),
     b('calendario', 'Calendario', estado.vista === 'calendario', () => ir('calendario')),
     h('button', { class: 'nav-btn' + (enModulo && !abierto ? ' activo' : ''), 'aria-expanded': String(abierto), title: 'Módulos',
       onclick: () => { estado.modsAbierto = !abierto; renderNav(); } },
@@ -599,7 +544,7 @@ function renderNav() {
       class: 'sub-btn' + (enModulo && estado.modulo === m.id ? ' activo' : ''), style: { '--c': m.color }, title: `${m.codigo} · ${m.nombre}`,
       'aria-current': enModulo && estado.modulo === m.id ? 'page' : null, onclick: () => ir('modulo', m.id) },
       h('span', { class: 'punto' }), h('span', { class: 'txt' }, m.corto)))) : null,
-    b('ia', 'Asistente IA', estado.vista === 'ia', () => { estado.alFinal = true; ir('ia'); }),
+    b('ia', 'Abrir Claude', false, () => preguntarClaude('')),
     h('div', { class: 'relleno' }),
     b('ajustes', 'Ajustes', estado.vista === 'ajustes', () => ir('ajustes')));
 }
@@ -608,24 +553,23 @@ let pintando = 0;
 async function render() {
   const turno = ++pintando;
   renderNav();
-  const v = { inicio: vistaInicio, calendario: vistaCalendario, modulo: vistaModulo, ia: vistaIA, ajustes: vistaAjustes }[estado.vista];
+  const v = { inicio: vistaAgenda, semana: vistaSemana, calendario: vistaCalendario, modulo: vistaModulo, ajustes: vistaAjustes }[estado.vista];
   const contenido = await v();
   if (turno !== pintando) return;
   const vista = document.getElementById('vista'), scroll = vista.scrollTop;
   const foco = document.activeElement?.dataset?.f;
   vista.replaceChildren(...[contenido].flat(Infinity).filter(Boolean));
-  vista.scrollTop = estado.alFinal ? vista.scrollHeight : scroll;
-  estado.alFinal = false;
+  vista.scrollTop = scroll;
   if (foco) vista.querySelector(`[data-f="${CSS.escape(foco)}"]`)?.focus();
 }
 
-let PLATAFORMA = 'pc';
 window.api.alCambiar(recargar);
 (async () => {
-  PLATAFORMA = await window.api.plataforma();
-  document.body.dataset.plataforma = PLATAFORMA;
   adoptar(await window.api.cargar());
-  if (PLATAFORMA === 'android' && !(await window.api.onedrive.conectado())) estado.vista = 'ajustes';
-  render();
-  Moodle.autoSincronizar().catch(() => {}); // en silencio; los errores se ven en Ajustes
+  // Datos creados antes de que existiera la agenda: se añade el horario
+  if (!D.horario?.length || !D.recordatorios) {
+    if (!D.horario?.length) D.horario = Calc.horarioInicial();
+    D.recordatorios ||= [];
+    await guardar();
+  } else render();
 })();
