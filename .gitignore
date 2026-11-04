@@ -1,0 +1,5 @@
+node_modules/
+dist/
+movil/www/
+movil/android/
+movil/node_modules/

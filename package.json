@@ -1,0 +1,30 @@
+{
+  "name": "asistente-sea",
+  "version": "1.0.0",
+  "description": "Asistente del Grado Superior SEA",
+  "author": "Younesse Tikent Tifaoui",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node src/calc.test.js",
+    "dist": "electron-builder --win portable --x64"
+  },
+  "build": {
+    "appId": "es.younes.asistentesea",
+    "productName": "Asistente SEA",
+    "files": [
+      "src/**/*"
+    ],
+    "win": {
+      "target": "portable",
+      "signAndEditExecutable": false
+    },
+    "portable": {
+      "artifactName": "AsistenteSEA.exe"
+    }
+  },
+  "devDependencies": {
+    "electron": "45.2.2",
+    "electron-builder": "26.18.0"
+  }
+}
